@@ -130,6 +130,10 @@ type wireProtocol struct {
 	pluginName string
 	user       string
 	password   string
+	// passwordPreHashed is set from the password_enc connection option: the
+	// password already is a Legacy_Auth DES crypt hash and must travel verbatim
+	// (see legacyAuthHash). EmiliaVision fork.
+	passwordPreHashed bool
 	// authData is the plugin data for the attach block, in the form it has on
 	// the wire: hex for SRP, the raw hash for Legacy_Auth. An empty non-nil
 	// value still emits the item (see srpAfterAttach).
@@ -262,7 +266,7 @@ func (p *wireProtocol) uid(user string, password string, authPluginName string, 
 	if authPluginName == "Srp" || authPluginName == "Srp256" {
 		specific_data = getSrpClientPublicBytes(clientPublic)
 	} else if authPluginName == "Legacy_Auth" {
-		b := legacyPasswordHash(password)
+		b := p.legacyAuthHash(password)
 		specific_data = bytes.Join([][]byte{
 			[]byte{CNCT_specific_data, byte(len(b)) + 1, 0}, b,
 		}, nil)
@@ -780,6 +784,10 @@ func (p *wireProtocol) _parse_connect_response(user string, password string, opt
 	p.acceptType = bytes_to_bint32(b[8:12])
 	p.user = user
 	p.password = password
+	// password_enc declares the password as an already-hashed Legacy_Auth
+	// credential (EmiliaVision fork); invalid values default to false. opConnect
+	// already set the same flag; this keeps the function order-independent.
+	p.passwordPreHashed, _ = strconv.ParseBool(options["password_enc"])
 
 	// Below protocol 13 there is no plugin exchange: the only login is the
 	// Legacy_Auth hash. Refuse here so that every accept opcode is covered.
@@ -887,7 +895,7 @@ func (p *wireProtocol) _parse_connect_response(user string, password string, opt
 					err = errWireCryptRequired
 					return
 				}
-				authData = legacyPasswordHash(password)
+				authData = p.legacyAuthHash(password)
 			} else {
 				err = errLoginRefused
 				return
@@ -1293,6 +1301,9 @@ func advertisedProtocols(wireCompress bool) []string {
 
 func (p *wireProtocol) opConnect(dbName string, user string, password string, options map[string]string, clientPublic *big.Int) error {
 	p.debugPrint("opConnect")
+	// password_enc declares the password as an already-hashed Legacy_Auth
+	// credential; invalid values default to false like wire_compress.
+	p.passwordPreHashed, _ = strconv.ParseBool(options["password_enc"])
 	mode, err := parseWireCryptMode(options["wire_crypt"])
 	if err != nil {
 		return err
@@ -1324,6 +1335,17 @@ func legacyPasswordHash(password string) []byte {
 	return []byte(crypt.Crypt(password, "9z")[2:])
 }
 
+// legacyAuthHash returns the credential bytes carried by Legacy_Auth: the DES
+// crypt hash of the password, or the password verbatim when the connection was
+// made with password_enc=true, where the password already is the hash and
+// re-hashing it would fail the server-side comparison. EmiliaVision fork.
+func (p *wireProtocol) legacyAuthHash(password string) []byte {
+	if p.passwordPreHashed {
+		return []byte(password)
+	}
+	return legacyPasswordHash(password)
+}
+
 // passwordItem returns the attach parameter block item that carries the login
 // credential, so the password itself stays off the wire. From protocol 13 the
 // server authenticates through the auth plugin exchange and discards this item,
@@ -1335,7 +1357,7 @@ func (p *wireProtocol) passwordItem(encTag byte, password string) []byte {
 	if p.protocolVersion >= PROTOCOL_VERSION13 {
 		return nil
 	}
-	hash := legacyPasswordHash(password)
+	hash := p.legacyAuthHash(password)
 	return append([]byte{encTag, byte(len(hash))}, hash...)
 }
 
@@ -1433,11 +1455,11 @@ func defaultClientVersion() string {
 	clientVersionOnce.Do(func() {
 		v := "firebirdsql-go"
 		if bi, ok := debug.ReadBuildInfo(); ok {
-			if bi.Main.Path == "github.com/nakagami/firebirdsql" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+			if (bi.Main.Path == "github.com/nakagami/firebirdsql" || bi.Main.Path == "github.com/EmiliaVision/firebirdsql") && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
 				v = "firebirdsql-go/" + bi.Main.Version
 			}
 			for _, d := range bi.Deps {
-				if d.Path == "github.com/nakagami/firebirdsql" && d.Version != "" {
+				if (d.Path == "github.com/nakagami/firebirdsql" || d.Path == "github.com/EmiliaVision/firebirdsql") && d.Version != "" {
 					v = "firebirdsql-go/" + d.Version
 					break
 				}

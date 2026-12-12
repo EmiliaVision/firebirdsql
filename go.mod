@@ -1,4 +1,4 @@
-module github.com/nakagami/firebirdsql
+module github.com/EmiliaVision/firebirdsql
 
 go 1.22.0
 

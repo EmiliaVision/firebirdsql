@@ -93,6 +93,10 @@ func parseDSN(dsns string) (*firebirdDsn, error) {
 		"column_name_to_lower": "false",
 		"host_name":            "",
 		"os_user":              "",
+		// password_enc=true declares that the password is already a Legacy_Auth
+		// DES crypt hash (11 chars, salt prefix stripped) and must travel
+		// verbatim instead of being re-hashed. See legacyAuthHash. EmiliaVision fork.
+		"password_enc":         "false",
 		"page_size":            "",
 		"role":                 "",
 		"timezone":             "",
@@ -127,6 +131,11 @@ func parseDSN(dsns string) (*firebirdDsn, error) {
 
 	// Fail fast on an invalid page_size before dialing.
 	if _, err := parsePageSize(dsn.options["page_size"]); err != nil {
+		return nil, err
+	}
+
+	// Fail fast on an invalid password_enc flag before dialing. EmiliaVision fork.
+	if _, err := strconv.ParseBool(dsn.options["password_enc"]); err != nil {
 		return nil, err
 	}
 
